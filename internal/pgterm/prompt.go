@@ -37,6 +37,7 @@ Type 'help;' or '\h' for help.`, currentUser, extractPostgresVersion(version)))
 	fmt.Print("\n\n")
 
 	currentPrompt = prompt.New(p.executor, p.completer, prompt.OptionPrefix(fmt.Sprintf("pgterm [%s.%s]> ", session.GetDatabase(), session.GetSchema())),
+		prompt.OptionParser(newKeyParser()),
 		prompt.OptionPrefixTextColor(prompt.Green),
 		prompt.OptionPreviewSuggestionTextColor(prompt.Blue),
 		prompt.OptionSelectedSuggestionBGColor(prompt.LightGray),
@@ -104,6 +105,7 @@ func (p *Prompt) executor(input string) {
 func (p *Prompt) restartPrompt() {
 	// Stop old prompt
 	currentPrompt = prompt.New(p.executor, p.completer, prompt.OptionPrefix(fmt.Sprintf("pgterm [%s.%s]> ", session.GetDatabase(), session.GetSchema())),
+		prompt.OptionParser(newKeyParser()),
 		prompt.OptionPrefixTextColor(prompt.Green),
 		prompt.OptionPreviewSuggestionTextColor(prompt.Blue),
 		prompt.OptionSelectedSuggestionBGColor(prompt.LightGray),
@@ -131,7 +133,7 @@ func askConfirmation(keyWord string) bool {
 	fmt.Println(fmt.Sprintf("WARNING: Your %s statement has NO WHERE clause.", keyWord))
 	answer := prompt.Input("Are you sure you want to continue? (yes/no): ", func(d prompt.Document) []prompt.Suggest {
 		return []prompt.Suggest{}
-	})
+	}, prompt.OptionParser(newKeyParser()))
 
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "yes" || answer == "y"

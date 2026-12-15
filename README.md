@@ -34,6 +34,30 @@ brew install pgterm
 brew upgrade pgterm
 ````
 
+### Fedora, RHEL, Rocky, Alma and Amazon Linux
+
+```bash
+# Add the pgterm repository (once)
+sudo curl -fo /etc/yum.repos.d/pgterm.repo https://mattb2401.github.io/pgterm/pgterm.repo
+
+sudo dnf install pgterm
+
+# To upgrade
+sudo dnf upgrade pgterm
+```
+
+On older systems without `dnf`, use `yum` instead.
+
+To install without adding the repository:
+
+```bash
+# x86_64
+sudo dnf install https://github.com/mattb2401/pgterm/releases/latest/download/pgterm_linux_amd64.rpm
+
+# ARM (aarch64)
+sudo dnf install https://github.com/mattb2401/pgterm/releases/latest/download/pgterm_linux_arm64.rpm
+```
+
 ---
 
 ## 🔧 Usage

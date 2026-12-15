@@ -1,0 +1,6 @@
+[pgterm]
+name=pgterm
+baseurl=https://mattb2401.github.io/pgterm/rpm/
+enabled=1
+gpgcheck=1
+gpgkey=https://mattb2401.github.io/pgterm/RPM-GPG-KEY-pgterm

@@ -39,6 +39,11 @@ nfpms:
     license: MIT
     formats:
       - rpm
+    rpm:
+      signature:
+        # Unset for local snapshots, which are then unsigned. The passphrase comes
+        # from NFPM_PGTERM_RPM_PASSPHRASE.
+        key_file: '{{ if index .Env "RPM_SIGNING_KEY_FILE" }}{{ .Env.RPM_SIGNING_KEY_FILE }}{{ end }}'
 
 brews:
   - name: pgterm
