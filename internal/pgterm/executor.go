@@ -17,7 +17,8 @@ type Executor struct {
 	DB *sql.DB // Active database connection
 }
 
-// Execute parses user input, rewrites SQL with schema (if needed), and executes it.
+// Execute parses user input and executes it. Unqualified table names are resolved
+// by PostgreSQL through search_path, so the SQL itself is never rewritten.
 // It handles both SQL commands and internal pseudo-commands like SHOW, USE, etc.
 func (e *Executor) Execute(input string) (string, bool, error) {
 	tokens := strings.Fields(input)
@@ -26,7 +27,7 @@ func (e *Executor) Execute(input string) (string, bool, error) {
 	}
 
 	// Interpret the input command to determine its SQL equivalent and metadata.
-	sql, executable, requireSanitization, promptResetRequired, err := e.intepretCommand(input)
+	sql, executable, promptResetRequired, err := e.intepretCommand(input)
 	if err != nil {
 		return "", promptResetRequired, err
 	}
@@ -36,10 +37,6 @@ func (e *Executor) Execute(input string) (string, bool, error) {
 		return sql, promptResetRequired, err
 	}
 
-	// If sanitization is needed, add schema names to table references.
-	if requireSanitization {
-		sql = addSchema(sql, session.ActiveSchema)
-	}
 	_, err = confirmIfNoWhere(sql)
 	if err != nil {
 		return "", promptResetRequired, err
@@ -47,7 +44,7 @@ func (e *Executor) Execute(input string) (string, bool, error) {
 
 	// Execute the SQL query.
 	sqlFields := strings.Fields(sql)
-	if sqlFields[0] == "SELECT" {
+	if strings.EqualFold(sqlFields[0], "SELECT") {
 		now := time.Now()
 		rows, err := e.DB.Query(sql)
 		if err != nil {
@@ -112,6 +109,14 @@ func (e *Executor) Execute(input string) (string, bool, error) {
 		if err != nil {
 			return "", promptResetRequired, err
 		}
+		// Ending a transaction can undo a USE SCHEMA made inside it, so select the
+		// schema again to keep it in line with the one shown in the prompt.
+		switch strings.TrimSuffix(strings.ToUpper(sqlFields[0]), ";") {
+		case "ROLLBACK", "ABORT", "COMMIT", "END":
+			if _, err := e.DB.Exec(searchPathSQL(session.GetSchema())); err != nil {
+				return "", promptResetRequired, err
+			}
+		}
 		affected, _ := res.RowsAffected()
 		return fmt.Sprintf("%d rows affected\n", affected), promptResetRequired, nil
 	}
@@ -119,29 +124,29 @@ func (e *Executor) Execute(input string) (string, bool, error) {
 
 // intepretCommand parses pseudo-SQL commands like SHOW, USE, DESCRIBE, etc.,
 // and returns the equivalent SQL, execution flags, and session state instructions.
-func (e *Executor) intepretCommand(cmd string) (string, bool, bool, bool, error) {
+func (e *Executor) intepretCommand(cmd string) (string, bool, bool, error) {
 	tokens := strings.Fields(cmd)
 	if len(tokens) == 0 {
-		return "", false, false, false, fmt.Errorf("error: missing command")
+		return "", false, false, fmt.Errorf("error: missing command")
 	}
 	mainCmd := strings.ToUpper(tokens[0])
 
 	switch mainCmd {
 	case "SHOW":
 		if len(tokens) < 2 {
-			return "", false, false, false, fmt.Errorf("missing argument for SHOW")
+			return "", false, false, fmt.Errorf("missing argument for SHOW")
 		}
 		subCmd := strings.TrimSuffix(strings.ToUpper(tokens[1]), ";")
 		switch subCmd {
 		case "SCHEMAS", "schemas":
-			return "SELECT schema_name FROM information_schema.schemata;", true, false, false, nil
+			return "SELECT schema_name FROM information_schema.schemata;", true, false, nil
 		case "TABLES", "tables":
-			return fmt.Sprintf("SELECT tablename FROM pg_tables WHERE schemaname = '%s';", session.ActiveSchema), true, false, false, nil
+			return fmt.Sprintf("SELECT tablename FROM pg_tables WHERE schemaname = '%s';", session.ActiveSchema), true, false, nil
 		case "DATABASES", "databases":
-			return "SELECT datname FROM pg_database WHERE datistemplate = false;", true, false, false, nil
+			return "SELECT datname FROM pg_database WHERE datistemplate = false;", true, false, nil
 		case "CREATE", "create":
 			if len(tokens) < 4 {
-				return "", false, false, false, fmt.Errorf("missing argument for SHOW CREATE TABLE")
+				return "", false, false, fmt.Errorf("missing argument for SHOW CREATE TABLE")
 			}
 			table := strings.TrimSuffix(tokens[3], ";")
 			return fmt.Sprintf(`
@@ -161,60 +166,53 @@ func (e *Executor) intepretCommand(cmd string) (string, bool, bool, bool, error)
         WHERE table_schema = '%s'
           AND table_name = '%s'
         GROUP BY relname;
-    `, session.ActiveSchema, table), true, false, false, nil
+    `, session.ActiveSchema, table), true, false, nil
 		}
 
 	case "DESCRIBE", "DESC":
 		if len(tokens) < 2 {
-			return "", false, false, false, fmt.Errorf("DESCRIBE needs a table name")
+			return "", false, false, fmt.Errorf("DESCRIBE needs a table name")
 		}
 		table := strings.TrimSuffix(tokens[1], ";")
 		return fmt.Sprintf(`
             SELECT column_name, data_type, is_nullable
             FROM information_schema.columns
-            WHERE table_schema = '%s' AND table_name = '%s';`, session.GetSchema(), table), true, false, false, nil
+            WHERE table_schema = '%s' AND table_name = '%s';`, session.GetSchema(), table), true, false, nil
 	case "USE", "use":
 		if len(tokens) < 3 {
-			return "", false, false, false, fmt.Errorf("missing argument for USE")
+			return "", false, false, fmt.Errorf("missing argument for USE")
 		}
 		subCmd := strings.ToUpper(tokens[1])
-		name := strings.TrimSuffix(strings.ToUpper(tokens[2]), ";")
+		name := strings.TrimSuffix(tokens[2], ";")
 		switch subCmd {
 		case "SCHEMA":
-			session.SetSchema(strings.ToLower(name))
-			return fmt.Sprintf("Schema changed to %s", session.ActiveSchema), false, false, true, nil
+			// As in PostgreSQL, names fold to lower case unless quoted.
+			if len(name) > 2 && strings.HasPrefix(name, `"`) && strings.HasSuffix(name, `"`) {
+				name = name[1 : len(name)-1]
+			} else {
+				name = strings.ToLower(name)
+			}
+			if _, err := e.DB.Exec(searchPathSQL(name)); err != nil {
+				return "", false, false, err
+			}
+			session.SetSchema(name)
+			return fmt.Sprintf("Schema changed to %s", session.ActiveSchema), false, true, nil
 		default:
-			return "", false, false, false, fmt.Errorf("Missing argument for USE")
+			return "", false, false, fmt.Errorf("Missing argument for USE")
 		}
-	case "GRANT":
-		return cmd, true, false, false, nil // pass through to database without adding schema
 	case "CREATE":
 		if len(tokens) < 3 {
-			return "", false, false, false, fmt.Errorf("missing argument for CREATE")
+			return "", false, false, fmt.Errorf("missing argument for CREATE")
 		}
-		subCmd := strings.ToUpper(tokens[1])
-		switch subCmd {
-		case "TABLE":
-			return cmd, true, true, false, nil // sanitize if its a create table to ensure that a
-			//table is created in th active schema
-		default:
-			return cmd, true, false, false, nil
-		}
+		return cmd, true, false, nil
 	case "ALTER":
 		if len(tokens) < 3 {
-			return "", false, false, false, fmt.Errorf("missing argument for ALTER")
+			return "", false, false, fmt.Errorf("missing argument for ALTER")
 		}
-		subCmd := strings.ToUpper(tokens[1])
-		switch subCmd {
-		case "TABLE":
-			return cmd, true, true, false, nil // sanitize if its a table table to ensure that a
-			//table is created in th active schema
-		default:
-			return cmd, true, false, false, nil
-		}
+		return cmd, true, false, nil
 	default:
-		// Treat unknown input as executable SQL that may need schema rewriting
-		return cmd, true, true, false, nil
+		// Pass anything else through to the database unchanged
+		return cmd, true, false, nil
 	}
-	return "", false, true, false, fmt.Errorf("unsupported command: %s", cmd)
+	return "", false, false, fmt.Errorf("unsupported command: %s", cmd)
 }

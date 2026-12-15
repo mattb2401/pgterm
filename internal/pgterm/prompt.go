@@ -34,7 +34,7 @@ Licensed under the MIT License.
 
 Type 'help;' or '\h' for help.`, currentUser, extractPostgresVersion(version)))
 	session.SetDatabase(currentDatabase)
-	fmt.Println("\n")
+	fmt.Print("\n\n")
 
 	currentPrompt = prompt.New(p.executor, p.completer, prompt.OptionPrefix(fmt.Sprintf("pgterm [%s.%s]> ", session.GetDatabase(), session.GetSchema())),
 		prompt.OptionPrefixTextColor(prompt.Green),

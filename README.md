@@ -118,7 +118,8 @@ Safe choice. Query cancelled
 
 * Built with Go, Cobra CLI library, and `pgx` or `lib/pq` PostgreSQL driver.
 * Query output formatted via `olekukonko/tablewriter`.
-* Schema-specific rewriting uses `xwb1989/sqlparser` for robust SQL transformation.
+* `USE SCHEMA` sets PostgreSQL's `search_path` to that schema only; names in other schemas (including `public`) must be qualified.
+* Run the database tests with `PGTERM_TEST_DSN="host=... user=... dbname=... sslmode=disable" go test ./...` (skipped when unset; they create and drop the `pgterm_test` and `pgterm_Test2` schemas).
 
 ---
 

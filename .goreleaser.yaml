@@ -27,6 +27,19 @@ archives:
   - id: default
     builds: [pgterm]
     format: tar.gz
+
+nfpms:
+  - id: pgterm
+    package_name: pgterm
+    # No version in the name, so releases/latest/download/ links stay stable.
+    file_name_template: "pgterm_linux_{{ .Arch }}"
+    homepage: "https://github.com/mattb2401/pgterm"
+    maintainer: "Matt Sebuuma"
+    description: "PostgreSQL CLI like MySQL"
+    license: MIT
+    formats:
+      - rpm
+
 brews:
   - name: pgterm
     repository:
